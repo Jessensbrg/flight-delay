@@ -11,7 +11,7 @@ st.set_page_config(page_title="Prediksi Keterlambatan Penerbangan", layout="wide
 st.title('✈️ Prediktor Keterlambatan Penerbangan')
 st.write("Aplikasi ini memprediksi apakah penerbangan Anda akan terlambat lebih dari 15 menit menggunakan LightGBM.")
 
-# --- 2. Muat Model dan Data Pendukung (DIPERBARUI) ---
+# --- 2. Muat Model dan Data Pendukung ---
 @st.cache_resource
 def load_assets():
     model = joblib.load('flight_delay_model.joblib')
@@ -33,7 +33,7 @@ def load_assets():
 
 model, weather_daily, model_columns, categorical_cols, lookup_maps, holiday_dates, holiday_window = load_assets()
 
-# --- (BARU) Fungsi Helper untuk Menghitung DepTime_label ---
+# --- Fungsi Helper untuk Menghitung DepTime_label ---
 def get_deptime_label(hour):
     """Mengubah jam (int) menjadi label kategori (string)."""
     if 5 <= hour < 12:
@@ -47,17 +47,15 @@ def get_deptime_label(hour):
 
 st.subheader("Masukkan Detail Penerbangan:")
 
-# --- 3. Buat Form Input (UI) - (DIPERBARUI) ---
+# --- 3. Buat Form Input (UI) ---
 col1, col2 = st.columns(2)
 
 with col1:
     flight_date_input = st.date_input("Tanggal Penerbangan", datetime.date(2023, 1, 15))
     
-    # --- (BARU) FITUR UI: Peringatan Hari Libur ---
-    # Cek apakah tanggal yang dipilih ada di set hari libur/jendela liburan
+    # --- (DIPERBARUI) Variabel ini kita butuhkan untuk backend, tapi peringatannya kita pindah ---
     merge_key_date_str = flight_date_input.isoformat()
-    if merge_key_date_str in holiday_window:
-        st.warning("⚠️ **Bandara Padat:** Anda memilih tanggal di sekitar hari libur. Perkiraan kepadatan bandara akan tinggi.")
+    # Peringatan 'st.warning' dihapus dari sini
     
     time_input = st.time_input("Jam Keberangkatan Terjadwal", datetime.time(9, 30))
     
@@ -78,7 +76,6 @@ with col2:
 
     duration_input = st.number_input("Durasi Penerbangan (Menit)", min_value=30, max_value=600, value=120)
 
-    # --- (BARU) Input untuk Fitur Status ---
     delay_nas_input = st.number_input("Keterlambatan Lalu Lintas Udara (Delay_NAS)", 
                                       min_value=0, max_value=300, value=0,
                                       help="Jika diketahui ada delay NAS, masukkan di sini.")
@@ -108,7 +105,7 @@ if st.button('🚀 Prediksi Keterlambatan'):
     dest_rename = {col: f"dest_{col}" for col in dest_weather.columns if col not in ['airport_id', 'merge_key_date']}
     dest_weather = dest_weather.rename(columns=dest_rename)
 
-    # --- 6. Siapkan Input DataFrame untuk Model (DIPERBARUI TOTAL) ---
+    # --- 6. Siapkan Input DataFrame untuk Model ---
     
     airport_to_city_map = lookup_maps['airport_to_city_map']
     airline_map = lookup_maps['airline_map']
@@ -117,36 +114,30 @@ if st.button('🚀 Prediksi Keterlambatan'):
     
     departure_hour = time_input.hour
     
+    # (Pengecekan tanggal liburan sekarang ada di sini, menggunakan variabel yang dibuat di Langkah 3)
+    is_holiday_flag = 1 if merge_key_date_str in holiday_dates else 0
+    is_near_holiday_flag = 1 if merge_key_date_str in holiday_window else 0
+    
     input_data = {
-        # --- Fitur dari UI ---
         'Airline': airline_input,
         'Dep_Airport': dep_airport_input,
         'Arr_Airport': arr_airport_input,
         'Dep_Delay': dep_delay_input,
         'Flight_Duration': duration_input,
         'Day_Of_Week': flight_date_input.weekday() + 1,
-        
-        # --- (BARU) Fitur Status dari UI ---
         'Delay_NAS': delay_nas_input,
         'Delay_LastAircraft': delay_last_input,
-        
-        # --- Fitur yang Di-engineer (Menggunakan Kamus & Fungsi) ---
         'Dep_CityName': airport_to_city_map.get(dep_airport_input, 'Unknown'),
         'Arr_CityName': airport_to_city_map.get(arr_airport_input, 'Unknown'),
         'DepTime_label': get_deptime_label(departure_hour), 
-        
-        # --- (BARU) Fitur Kalender yang Di-engineer ---
-        'Is_Holiday': 1 if merge_key_date_str in holiday_dates else 0,
-        'Is_Near_Holiday': 1 if merge_key_date_str in holiday_window else 0,
-        
-        # --- Fitur dari Nilai Default (jika tidak diinput) ---
+        'Is_Holiday': is_holiday_flag,
+        'Is_Near_Holiday': is_near_holiday_flag,
         'Distance_type': default_values.get('Distance_type', 'Unknown'),
         'Manufacturer': airline_info.get('Manufacturer', default_values.get('Manufacturer', 'Unknown')),
         'Model': airline_info.get('Model', default_values.get('Model', 'Unknown')),
         'Aicraft_age': airline_info.get('Aicraft_age', default_values.get('Aicraft_age', 0))
     }
 
-    # (Sisa kode tidak berubah)
     input_df = pd.DataFrame([input_data])
     input_df = pd.concat([
         input_df.reset_index(drop=True),
@@ -154,16 +145,11 @@ if st.button('🚀 Prediksi Keterlambatan'):
         dest_weather.reset_index(drop=True).drop(columns=['airport_id', 'merge_key_date'], errors='ignore')
     ], axis=1)
     
-    # Isi NaN jika data cuaca tidak ditemukan (diisi 0 seperti di notebook)
     input_df = input_df.fillna(0)
-    
-    # Pastikan urutan kolom SAMA PERSIS dengan saat pelatihan
     input_df = input_df.reindex(columns=model_columns, fill_value=0)
 
-    # Ubah tipe data kategorikal SAMA PERSIS dengan saat pelatihan
     for col in categorical_cols:
         if col in input_df.columns:
-            # Pastikan kolom adalah string sebelum diubah ke kategori
             input_df[col] = input_df[col].astype(str).astype('category')
 
     # --- 7. Lakukan Prediksi ---
@@ -172,6 +158,12 @@ if st.button('🚀 Prediksi Keterlambatan'):
         probability = model.predict_proba(input_df)[0][1] # Probabilitas delay
 
         st.subheader("Hasil Prediksi:")
+        
+        # --- (DIPINDAHKAN KE SINI) ---
+        # Tampilkan peringatan HANYA JIKA tombol ditekan dan tanggalnya libur
+        if is_near_holiday_flag == 1:
+            st.warning("⚠️ **Catatan:** Prediksi ini memperhitungkan kepadatan bandara di sekitar hari libur.")
+
         if prediction == 1:
             st.error(f"**Penerbangan Diprediksi TERLAMBAT** (Probabilitas: {probability*100:.2f}%)")
         else:
