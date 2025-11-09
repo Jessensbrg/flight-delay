@@ -8,7 +8,7 @@ import json
 
 # --- 1. Konfigurasi Halaman ---
 st.set_page_config(page_title="Prediksi Keterlambatan Penerbangan", layout="wide")
-st.title('✈️ Prediktor Keterlambatan Penerbangan')
+st.title('✈ Prediktor Keterlambatan Penerbangan')
 st.write("Aplikasi ini memprediksi apakah penerbangan Anda akan terlambat lebih dari 15 menit menggunakan LightGBM.")
 
 # --- 2. Muat Model dan Data Pendukung ---
@@ -90,6 +90,38 @@ if st.button('🚀 Prediksi Keterlambatan'):
     
     merge_key_date_obj = flight_date_input
     
+    # --- (BARU) Menghitung Estimasi Waktu Kedatangan (ETA) ---
+    eta_calculated = False
+    try:
+        # 1. Gabungkan tanggal dan jam keberangkatan terjadwal
+        scheduled_departure_dt = datetime.datetime.combine(flight_date_input, time_input)
+        
+        # 2. Hitung total delay yang sudah diketahui saat ini (delay di darat)
+        total_known_delay_min = dep_delay_input + delay_nas_input + delay_last_input
+        
+        # 3. Hitung waktu keberangkatan aktual (terjadwal + delay di darat)
+        actual_departure_dt = scheduled_departure_dt + datetime.timedelta(minutes=total_known_delay_min)
+        
+        # 4. Hitung estimasi waktu kedatangan (ETA)
+        estimated_arrival_dt = actual_departure_dt + datetime.timedelta(minutes=duration_input)
+        
+        # 5. Format untuk ditampilkan
+        eta_time_str = estimated_arrival_dt.strftime("%H:%M")
+        eta_date_str = estimated_arrival_dt.strftime("%Y-%m-%d")
+        
+        # Cek apakah mendarat di hari berikutnya
+        is_next_day = (estimated_arrival_dt.date() > scheduled_departure_dt.date())
+        
+        eta_display = f"{eta_time_str}** pada tanggal *{eta_date_str}*"
+        if is_next_day:
+            eta_display += " (hari berikutnya)"
+            
+        # Set flag bahwa kalkulasi berhasil
+        eta_calculated = True
+
+    except Exception as e:
+        st.error(f"Terjadi error saat menghitung ETA: {e}")
+    
     # --- 5. Lakukan Feature Engineering (Cuaca) ---
     origin_weather = weather_daily[
         (weather_daily['airport_id'] == dep_airport_input) & 
@@ -162,13 +194,21 @@ if st.button('🚀 Prediksi Keterlambatan'):
         # --- (DIPINDAHKAN KE SINI) ---
         # Tampilkan peringatan HANYA JIKA tombol ditekan dan tanggalnya libur
         if is_near_holiday_flag == 1:
-            st.warning("⚠️ **Catatan:** Prediksi ini memperhitungkan kepadatan bandara di sekitar hari libur.")
+            st.warning("⚠ Catatan: Prediksi ini memperhitungkan kepadatan bandara di sekitar hari libur.")
 
         if prediction == 1:
-            st.error(f"**Penerbangan Diprediksi TERLAMBAT** (Probabilitas: {probability*100:.2f}%)")
+            st.error(f"*Penerbangan Diprediksi TERLAMBAT* (Probabilitas: {probability*100:.2f}%)")
         else:
-            st.success(f"**Penerbangan Diprediksi TEPAT WAKTU** (Probabilitas Terlambat: {probability*100:.2f}%)")
-            
+            st.success(f"*Penerbangan Diprediksi TEPAT WAKTU* (Probabilitas Terlambat: {probability*100:.2f}%)")
+        
+        # --- (BARU) Tampilkan ETA ---
+        if eta_calculated:
+            st.info(f"*Estimasi Waktu Kedatangan (ETA) Anda:* {eta_display}")
+            if prediction == 1:
+                st.warning("Peringatan: Model memprediksi adanya tambahan keterlambatan (di luar delay yang Anda masukkan) yang dapat mempengaruhi ETA ini.")
+            else:
+                st.balloons() # Efek perayaan kecil untuk prediksi tepat waktu!
+                
         with st.expander("Lihat data yang digunakan untuk prediksi (setelah feature engineering)"):
             st.dataframe(input_df)
 
