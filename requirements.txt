@@ -3,4 +3,3 @@ pandas
 numpy
 joblib
 lightgbm
-scikit-learn
